@@ -13,8 +13,8 @@ int compressZlib(std::vector<unsigned char>& source, std::vector<unsigned char> 
 
     destination.resize(destination_length);
 
-    Bytef *source_data = (Bytef *) source.data();
-    int return_value = compress((Bytef *) destination.data(), &destination_length, source_data, source_length);
+    Bytef *source_data = source.data();
+    int return_value = compress(destination.data(), &destination_length, source_data, source_length);
     return return_value;
 }
 
@@ -68,7 +68,7 @@ void decodeZlib(std::vector<unsigned char>& compressed, std::vector<unsigned cha
     inflateEnd(&strm);
 }
 
-int computeSha1Digest(std::vector<unsigned char>& rdata, std::vector<unsigned char>& digest)
+void computeSha1Digest(std::vector<unsigned char>& rdata, std::vector<unsigned char>& digest)
 {
     digest.resize(SHA_DIGEST_LENGTH);
     SHA1(rdata.data(), rdata.size(), digest.data());
