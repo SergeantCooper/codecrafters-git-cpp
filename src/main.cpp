@@ -5,6 +5,7 @@
 #include <cstring>
 #include <zlib.h>
 #include <vector>
+#include <string>
 
 void decodeZlib(std::string& path, std::vector<char>& rData)
 {
@@ -123,43 +124,39 @@ int main(int argc, char *argv[])
             decodeZlib(objectPath, objectData);
 
             std::string type;
-            std::string size;
+            std::string sizeInString;
             std::string data;
 
             data.reserve(objectData.size());
 
             bool foundType = false;
-            bool foundSize = false;
+
+            size_t spaceIndex = SIZE_MAX;
+            size_t nullIndex = SIZE_MAX;
 
             for(int i = 0; i < objectData.size(); i++)
             {
                 if(!foundType && objectData[i] == ' ')
                 {
                     foundType = true;
+                    spaceIndex = i;
                     continue;
                 }
 
                 if(objectData[i] == '\0')
                 {
-                    foundSize = true;
-                    continue;
-                }
-
-                if(!foundType)
-                {
-                    type += objectData[i];
-                }
-                else if(!foundSize)
-                {
-                    size += objectData[i];
-                }
-                else
-                {
-                    data += objectData[i];
+                    nullIndex = i;
+                    break;
                 }
             }
+            
+            type.reserve(spaceIndex + 1);
+            sizeInString.reserve(nullIndex - spaceIndex);
+            data.reserve(objectData.size() - nullIndex);
 
-            std::cout << data;
+
+            std::memcpy(type.data(), objectData.data(), spaceIndex);
+            std::cout << type;
         }
         else {
             std::cerr << "Failed to open the object file.\n";
