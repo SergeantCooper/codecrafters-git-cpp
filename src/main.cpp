@@ -62,7 +62,7 @@ void decodeZlib(std::vector<unsigned char>& compressed, std::vector<unsigned cha
             decompressed.end(),
             outBuf.data(),
             outBuf.data() + produced
-            );
+        );
     } while (ret != Z_STREAM_END);
 
     inflateEnd(&strm);
@@ -84,20 +84,20 @@ int main(int argc, char *argv[])
     std::cerr << "Logs from your program will appear here!\n";
 
     // Uncomment this block to pass the first stage
-
+    
     if (argc < 2) {
         std::cerr << "No command provided.\n";
         return EXIT_FAILURE;
     }
-
+    
     std::string command = argv[1];
-
+    
     if (command == "init") {
         try {
             std::filesystem::create_directory(".git");
             std::filesystem::create_directory(".git/objects");
             std::filesystem::create_directory(".git/refs");
-
+    
             std::ofstream headFile(".git/HEAD");
             if (headFile.is_open()) {
                 headFile << "ref: refs/heads/main\n";
@@ -106,13 +106,13 @@ int main(int argc, char *argv[])
                 std::cerr << "Failed to create .git/HEAD file.\n";
                 return EXIT_FAILURE;
             }
-
+    
             std::cout << "Initialized git directory\n";
         } catch (const std::filesystem::filesystem_error& e) {
             std::cerr << e.what() << '\n';
             return EXIT_FAILURE;
         }
-    }
+    } 
     else if(command == "cat-file")
     {
         if(argc < 4)
@@ -136,7 +136,7 @@ int main(int argc, char *argv[])
             objectFile.read(reinterpret_cast<char*>(compressedData.data()), fileSize);
 
             std::vector<unsigned char> decompressedData;
-
+            
             decodeZlib(compressedData, decompressedData);
 
             size_t nullIndex = 0;
@@ -152,7 +152,7 @@ int main(int argc, char *argv[])
             std::string content(
                 decompressedData.begin() + nullIndex + 1,
                 decompressedData.end()
-                );
+            );
 
             std::cout << content;
         }
@@ -179,18 +179,13 @@ int main(int argc, char *argv[])
             std::string objectHeader;
             objectHeader += "blob ";
             objectHeader += std::to_string(fileSize);
+            
+            std::vector<unsigned char> objectData(objectHeader.begin(), objectHeader.end());
 
-            std::vector<unsigned char> objectData;
-
-            for (size_t i = 0; i < objectHeader.size(); i++)
-            {
-                objectData.push_back(objectHeader[i]);
-            }
-
-            objectData.push_back(0);
-
+            objectData.push_back('\0');
+            
             objectData.resize(objectData.size() + fileSize);
-            dataFile.read(reinterpret_cast<char*>(objectData.data()) + objectHeader.size() + 1, fileSize);
+            dataFile.read(reinterpret_cast<char*>(objectData.data() + objectHeader.size() + 1), fileSize);
 
             std::vector<unsigned char> objectHash;
             computeSha1Digest(objectData, objectHash);
@@ -223,6 +218,6 @@ int main(int argc, char *argv[])
         std::cerr << "Unknown command " << command << '\n';
         return EXIT_FAILURE;
     }
-
+    
     return EXIT_SUCCESS;
 }
