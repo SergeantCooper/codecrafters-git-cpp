@@ -5,21 +5,21 @@
 #include <cstring>
 #include <zlib.h>
 #include <vector>
-#include <string>
+#include <openssl/sha.h>
 
-void decodeZlib(std::string& path, std::vector<char>& rData)
+int compressZlib(std::vector<unsigned char>& source, std::vector<unsigned char> &destination) {
+    unsigned long source_length = source.size();
+    uLongf destination_length = compressBound(source_length);
+
+    destination.resize(destination_length);
+
+    Bytef *source_data = (Bytef *) source.data();
+    int return_value = compress((Bytef *) destination.data(), &destination_length, source_data, source_length);
+    return return_value;
+}
+
+void decodeZlib(std::vector<unsigned char>& compressed, std::vector<unsigned char>& decompressed)
 {
-    // Open compressed file
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        throw std::runtime_error("Failed to open file: " + path);
-    }
-
-    // Read entire file into memory
-    std::vector<unsigned char> compressed(
-        (std::istreambuf_iterator<char>(file)),
-        std::istreambuf_iterator<char>());
-
     if (compressed.empty()) {
         return;
     }
@@ -39,7 +39,7 @@ void decodeZlib(std::string& path, std::vector<char>& rData)
         throw std::runtime_error("inflateInit2 failed with code: " + std::to_string(ret));
     }
 
-    rData.reserve(compressed.size() * 2); // heuristic to reduce reallocations
+    decompressed.reserve(compressed.size() * 2); // heuristic to reduce reallocations
 
     const size_t CHUNK = 262144; // 256 KiB
     std::vector<unsigned char> outBuf(CHUNK);
@@ -58,14 +58,20 @@ void decodeZlib(std::string& path, std::vector<char>& rData)
         }
 
         size_t produced = outBuf.size() - strm.avail_out;
-        rData.insert(
-            rData.end(),
+        decompressed.insert(
+            decompressed.end(),
             reinterpret_cast<char*>(outBuf.data()),
             reinterpret_cast<char*>(outBuf.data()) + produced
         );
     } while (ret != Z_STREAM_END);
 
     inflateEnd(&strm);
+}
+
+int computeSha1Digest(std::vector<unsigned char>& rdata, std::vector<unsigned char>& digest)
+{
+    digest.resize(SHA_DIGEST_LENGTH);
+    SHA1(rdata.data(), rdata.size(), digest.data());
 }
 
 int main(int argc, char *argv[])
@@ -120,43 +126,57 @@ int main(int argc, char *argv[])
             std::string hash = argv[3];
             std::string objectPath = ".git/objects/" + hash.substr(0, 2) + "/" + hash.substr(2);
 
-            std::vector<char> objectData;
-            decodeZlib(objectPath, objectData);
+            std::ifstream objectFile(objectPath, std::ios::binary | std::ios::ate);
+            size_t fileSize = objectFile.tellg();
+            objectFile.seekg(0, std::ios::beg);
+
+            std::vector<unsigned char> compressedData;
+            compressedData.resize(fileSize);
+
+            objectFile.read(reinterpret_cast<char*>(compressedData.data()), fileSize);
+
+            std::vector<unsigned char> decompressedData;
+            
+            decodeZlib(compressedData, decompressedData);
 
             std::string type;
-            std::string sizeInString;
+            std::string size;
             std::string data;
 
-            data.reserve(objectData.size());
+            data.resize(decompressedData.size());
 
             bool foundType = false;
+            bool foundSize = false;
 
-            size_t spaceIndex = SIZE_MAX;
-            size_t nullIndex = SIZE_MAX;
-
-            for(int i = 0; i < objectData.size(); i++)
+            for(int i = 0; i < decompressedData.size(); i++)
             {
-                if(!foundType && objectData[i] == ' ')
+                if(!foundType && decompressedData[i] == ' ')
                 {
                     foundType = true;
-                    spaceIndex = i;
                     continue;
                 }
 
-                if(objectData[i] == '\0')
+                if(decompressedData[i] == '\0')
                 {
-                    nullIndex = i;
-                    break;
+                    foundSize = true;
+                    continue;
+                }
+
+                if(!foundType)
+                {
+                    type += decompressedData[i];
+                }
+                else if(!foundSize)
+                {
+                    size += decompressedData[i];
+                }
+                else
+                {
+                    data += decompressedData[i];
                 }
             }
-            
-            type.reserve(spaceIndex + 1);
-            sizeInString.reserve(nullIndex - spaceIndex);
-            data.reserve(objectData.size() - nullIndex);
 
-
-            std::memcpy(type.data(), objectData.data(), spaceIndex);
-            std::cout << type;
+            std::cout << data;
         }
         else {
             std::cerr << "Failed to open the object file.\n";
@@ -164,6 +184,59 @@ int main(int argc, char *argv[])
         }
 
     }
+    else if(command == "hash-object"){
+        if(argc < 4)
+        {
+            std::cerr << "Incomplete Command.\n";
+            return EXIT_FAILURE;
+        }
+
+        if(strcmp(argv[2],  "-w") == 0)
+        {
+            std::ifstream dataFile({argv[3]}, std::ios::binary | std::ios::ate);
+
+            size_t fileSize = dataFile.tellg();
+            dataFile.seekg(0, std::ios::beg);
+
+            std::string objectHeader;
+            objectHeader += "blob ";
+            objectHeader += std::to_string(fileSize);
+
+            std::vector<unsigned char> objectData;
+            
+            for (size_t i = 0; i < objectHeader.size(); i++)
+            {
+                objectData.push_back(objectHeader[i]);
+            }
+
+            objectData.push_back(0);
+            
+            objectData.resize(objectData.size() + fileSize + 1);
+            dataFile.read(reinterpret_cast<char*>(objectData.data()) + objectHeader.size(), fileSize);
+
+            std::vector<unsigned char> objectHash;
+            computeSha1Digest(objectData, objectHash);
+
+            std::ostringstream oss;
+            for (unsigned char byte : objectHash) {
+                oss << std::hex << std::setw(2) << std::setfill('0') << (int)byte;
+            }
+            std::string hexStr = oss.str();
+            std::filesystem::create_directory(".git/objects/" + hexStr.substr(0, 2));
+
+            std::ofstream objectFile(".git/objects/" + hexStr.substr(0, 2) + "/" + hexStr.substr(2), std::ios::binary);
+
+            std::vector<unsigned char> compressedData;
+            compressZlib(objectData, compressedData);
+
+            objectFile.write(reinterpret_cast<char*> (compressedData.data()), compressedData.size());
+        }
+        else {
+            std::cerr << "Failed to write the object file.\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     else {
         std::cerr << "Unknown command " << command << '\n';
         return EXIT_FAILURE;
