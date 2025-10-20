@@ -1,24 +1,98 @@
 #include "helper.hxx"
+#include <iomanip>
+#include <filesystem>
 
-int compressZlib(std::vector<unsigned char>& source, std::vector<unsigned char> &destination) {
+uint32_t read_big_endian32(const byte* data)
+{
+    return (data[0] << 24 | data[1] << 16 | data[2] << 8 || data[3]);
+}
+
+uint32_t read_big_endian16(const byte* data)
+{
+    return (data[0] << 8 | data[1]);
+}
+
+bool write_object(const std::vector<byte> &objectData, std::string &hash)
+{
+    std::vector<byte> objectHash;
+    computeSha1Digest(objectData, objectHash);
+
+    std::ostringstream oss;
+    for (byte byte : objectHash) {
+        oss << std::hex << std::setw(2) << std::setfill('0') << (int)byte;
+    }
+    hash = oss.str();
+
+    std::error_code ec;
+    std::filesystem::create_directory(".git/objects/" + hash.substr(0, 2), ec);
+    if (ec && ec.value() != EEXIST)
+    {
+        std::cerr << "Failed to create hash directory.\n";
+        return false;
+    }
+
+    std::string objectPath(".git/objects/" + hash.substr(0, 2) + "/" + hash.substr(2));
+
+    std::ofstream objectFile(objectPath, std::ios::binary);
+    if(objectFile.is_open())
+    {
+        std::vector<byte> compressedData;
+        int ret = compressZlib(objectData, compressedData);
+        if(ret != Z_OK)
+        {
+            std::cerr << "Failed to compress the object.\n";
+            return false;
+        }
+
+        objectFile.write(reinterpret_cast<char*> (compressedData.data()), compressedData.size());
+    }
+    else
+    {
+        std::cerr << "Failed to create object file." << std::endl;
+        return false;
+    }
+
+    return true;
+}
+
+int read_file(const std::string &path, std::vector<byte>& data)
+{
+
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+
+    if(!file.is_open()){
+        return 0;
+    }
+
+    size_t fileSize = file.tellg();
+    file.seekg(0, std::ios::beg);
+    data.resize(fileSize);
+    file.read(reinterpret_cast<char*>(data.data()), fileSize);
+
+    return 1;
+}
+
+int compressZlib(const std::vector<byte> &source, std::vector<byte> &destination)
+{
     unsigned long source_length = source.size();
     uLongf destination_length = compressBound(source_length);
 
     destination.resize(destination_length);
 
-    Bytef *source_data = source.data();
+    const Bytef *source_data = source.data();
     int return_value = compress(destination.data(), &destination_length, source_data, source_length);
+    destination.resize(destination_length);
     return return_value;
 }
 
-void decodeZlib(std::vector<unsigned char>& compressed, std::vector<unsigned char>& decompressed)
+int decodeZlib(const std::vector<byte>& compressed, std::vector<byte>& decompressed)
 {
     if (compressed.empty()) {
-        return;
+        return Z_DATA_ERROR;
     }
 
     if (compressed.size() > static_cast<size_t>(std::numeric_limits<uInt>::max())) {
-        throw std::runtime_error("Compressed data too large for zlib API limits.");
+        return Z_BUF_ERROR;
     }
 
     // Initialize inflate stream
@@ -29,13 +103,13 @@ void decodeZlib(std::vector<unsigned char>& compressed, std::vector<unsigned cha
     // 15 is default window bits; +32 enables zlib/gzip auto-detection
     int ret = inflateInit2(&strm, 15 + 32);
     if (ret != Z_OK) {
-        throw std::runtime_error("inflateInit2 failed with code: " + std::to_string(ret));
+        return ret;
     }
 
     decompressed.reserve(compressed.size() * 2); // heuristic to reduce reallocations
 
     const size_t CHUNK = 262144; // 256 KiB
-    std::vector<unsigned char> outBuf(CHUNK);
+    std::vector<byte> outBuf(CHUNK);
 
     do {
         strm.next_out = outBuf.data();
@@ -44,39 +118,31 @@ void decodeZlib(std::vector<unsigned char>& compressed, std::vector<unsigned cha
         ret = inflate(&strm, Z_NO_FLUSH);
 
         if (ret != Z_OK && ret != Z_STREAM_END) {
-            std::string msg = "inflate failed";
-            if (strm.msg) msg += std::string(": ") + strm.msg;
             inflateEnd(&strm);
-            throw std::runtime_error(msg);
+            return ret;
         }
 
         size_t produced = outBuf.size() - strm.avail_out;
-        decompressed.insert(
-            decompressed.end(),
-            outBuf.data(),
-            outBuf.data() + produced
-            );
+        decompressed.insert(decompressed.end(), outBuf.data(), outBuf.data() + produced);
+
     } while (ret != Z_STREAM_END);
 
     inflateEnd(&strm);
+
+    return Z_OK;
 }
 
-void decompressObject(std::string& path, std::vector<unsigned char>& decompressedData)
+int decompressObject(const std::string& path, std::vector<byte>& decompressedData)
 {
-    std::ifstream objectFile(path, std::ios::binary | std::ios::ate);
-
-    if(objectFile.is_open()){
-
-        size_t fileSize = objectFile.tellg();
-        objectFile.seekg(0, std::ios::beg);
-        std::vector<unsigned char> compressedData;
-        compressedData.resize(fileSize);
-        objectFile.read(reinterpret_cast<char*>(compressedData.data()), fileSize);
-        decodeZlib(compressedData, decompressedData);
-    }
+    std::vector<byte> compressedData;
+    int success = read_file(path, compressedData);
+    if(!success) return 0;
+    success = decodeZlib(compressedData, decompressedData);
+    if(success != Z_OK) return 0;
+    return 1;
 }
 
-void computeSha1Digest(std::vector<unsigned char>& rdata, std::vector<unsigned char>& digest)
+void computeSha1Digest(const std::vector<byte>& rdata, std::vector<byte>& digest)
 {
     digest.resize(SHA_DIGEST_LENGTH);
     SHA1(rdata.data(), rdata.size(), digest.data());

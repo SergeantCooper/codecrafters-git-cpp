@@ -24,17 +24,54 @@ int main(int argc, char *argv[])
     }
     else if(command == "cat-file")
     {
-        bool success = cat_file(argc, argv);
+        if(std::string(argv[2]) != "-p")
+        {
+            return EXIT_FAILURE;
+        }
+
+        std::vector<byte> content;
+        bool success = cat_file(argv[argc-1], content);
         if(!success) return EXIT_FAILURE;
+        std::cout << content.data();
     }
     else if(command == "hash-object"){
-        bool success = hash_object(argc, argv);
+
+        if(std::string(argv[2]) != "-w")
+        {
+            return EXIT_FAILURE;
+        }
+
+        std::string hash;
+        bool success = hash_object(argv[argc-1], hash);
         if(!success) return EXIT_FAILURE;
+        std::cout << hash << std::endl;
     }
     else if(command == "ls-tree")
     {
-        bool success = ls_tree(argc, argv);
+        if(argc < 3)
+        {
+            std::cerr << "Incomplete command" << std::endl;
+            return EXIT_FAILURE;
+        }
+
+        std::vector<TreeEntry> entries;
+        bool success = ls_tree(argv[argc-1], entries);
         if(!success) return EXIT_FAILURE;
+        if(std::string(argv[2]) == "--name-only")
+        {
+            for(const auto& entry: entries)
+            {
+                std::cout << entry.name << std::endl;
+            }
+        }
+    }
+    else if(command == "write-tree")
+    {
+        std::string hash;
+        bool success = write_tree(hash);
+        if(!success) return EXIT_FAILURE;
+
+        std::cout << hash << std::endl;
     }
     else {
         std::cerr << "Unknown command " << command << '\n';
