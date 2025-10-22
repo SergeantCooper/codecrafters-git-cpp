@@ -1,4 +1,5 @@
 #include "commands.hxx"
+#include <iostream>
 
 int main(int argc, char *argv[])
 {
@@ -69,6 +70,25 @@ int main(int argc, char *argv[])
     {
         std::string hash;
         bool success = write_tree(hash);
+        if(!success) return EXIT_FAILURE;
+
+        std::cout << hash << std::endl;
+    }
+    else if(command == "commit-tree")
+    {
+        if(argc < 7)
+        {
+            std::cerr << "Incomplete command" << std::endl;
+            return EXIT_FAILURE;
+        }
+
+        if(std::string(argv[3]) != "-p" && std::string(argv[5]) != "-m")
+        {
+            return EXIT_FAILURE;
+        }
+
+        std::string hash;
+        bool success = commit_tree(argv[2], argv[4], argv[6], hash);
         if(!success) return EXIT_FAILURE;
 
         std::cout << hash << std::endl;

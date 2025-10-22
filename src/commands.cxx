@@ -1,43 +1,12 @@
 #include "commands.hxx"
+#include <filesystem>
+#include <iostream>
+#include <fstream>
 
-bool read_index(std::vector<IndexEntry>& entries)
-{
-    std::vector<byte> indexData;
-    int ret = read_file(indexPath, indexData);
-    if(!ret)
-    {
-        std::cerr << "Failed to read index file.";
-        return false;
-    }
-
-    auto hashItr = indexData.end() - 20 + 1;
-    std::vector<byte> indexDigest(hashItr, indexData.end());
-    std::vector<byte> computedDigest;
-    computeSha1Digest({indexData.begin(), hashItr}, computedDigest);
-    if(indexDigest != computedDigest)
-    {
-        std::cerr << "invalid index checksum\n";
-        return false;
-    }
-
-    std::string signature(reinterpret_cast<char*>(indexData.data()), 4);
-    if(signature != indexSignature)
-    {
-        std::cerr << "invalid index signature\n";
-        return false;
-    }
-
-    uint32_t version = read_big_endian32(indexData.data() + 4);
-    uint32_t num_entries = read_big_endian32(indexData.data() + 8);
-
-    if(version != 2)
-    {
-        std::cerr << "unknown index version";
-        return false;
-    }
-
-    return true;
-}
+constexpr const char* GIT_AUTHOR_EMAIL="author@example.com";
+constexpr const char* GIT_AUTHOR_NAME="Author Name";
+constexpr const char* GIT_COMMITTER_EMAIL="committer@example.com";
+constexpr const char* GIT_COMMITTER_NAME="Committer Name";
 
 bool git_init()
 {
@@ -269,6 +238,44 @@ bool write_tree(std::string& hash)
     // bool ret = read_index(entries);
     bool ret = hashTree(".", hash);
     if(!ret) return false;
+
+    return true;
+}
+
+bool commit_tree(const std::string &treeHash, const std::string &parentHash, const std::string &message, std::string &hash)
+{
+
+    int64_t timestamp = get_current_timestamp();
+    std::string timezone = get_timezone_offset();
+
+    std::string commit_content = std::format(
+        "tree {}\n"
+        "parent {}\n"
+        "author {} <{}> {} {}\n"
+        "committer {} <{}> {} {}\n"
+        "\n"
+        "{}\n",
+        treeHash,
+        parentHash,
+        GIT_AUTHOR_NAME,
+        GIT_AUTHOR_EMAIL,
+        timestamp,
+        timezone,
+        GIT_COMMITTER_NAME,
+        GIT_COMMITTER_EMAIL,
+        timestamp,
+        timezone,
+        message
+    );
+
+    std::string commitHeader = "commit " + std::to_string(commit_content.size());
+
+    std::vector<byte> commitData(commitHeader.begin(), commitHeader.end());
+    commitData.push_back(0);
+    commitData.reserve(commitData.size() + commit_content.size());
+    commitData.insert(commitData.end(), commit_content.begin(), commit_content.end());
+    if(!write_object(commitData, hash))
+        return false;
 
     return true;
 }

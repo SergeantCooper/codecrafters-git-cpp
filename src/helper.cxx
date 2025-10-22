@@ -1,6 +1,8 @@
 #include "helper.hxx"
 #include <iomanip>
 #include <filesystem>
+#include <iostream>
+#include <fstream>
 
 uint32_t read_big_endian32(const byte* data)
 {
@@ -146,4 +148,74 @@ void computeSha1Digest(const std::vector<byte>& rdata, std::vector<byte>& digest
 {
     digest.resize(SHA_DIGEST_LENGTH);
     SHA1(rdata.data(), rdata.size(), digest.data());
+}
+
+// Get current Unix timestamp in seconds
+int64_t get_current_timestamp() {
+    auto now = std::chrono::system_clock::now();
+    auto duration = now.time_since_epoch();
+    return std::chrono::duration_cast<std::chrono::seconds>(duration).count();
+}
+
+// Get timezone offset as a string like "+0530" or "-0800"
+std::string get_timezone_offset() {
+    std::time_t now = std::time(nullptr);
+    std::tm local_tm = *std::localtime(&now);
+    std::tm utc_tm = *std::gmtime(&now);
+    
+    // Calculate offset in seconds
+    std::time_t local_time = std::mktime(&local_tm);
+    std::time_t utc_time = std::mktime(&utc_tm);
+    int offset_seconds = static_cast<int>(std::difftime(local_time, utc_time));
+    
+    // Convert to hours and minutes
+    int offset_hours = offset_seconds / 3600;
+    int offset_minutes = (std::abs(offset_seconds) % 3600) / 60;
+    
+    // Format as +HHMM or -HHMM
+    std::ostringstream oss;
+    oss << (offset_seconds >= 0 ? "+" : "-")
+        << std::setfill('0') << std::setw(2) << std::abs(offset_hours)
+        << std::setfill('0') << std::setw(2) << offset_minutes;
+    
+    return oss.str();
+}
+
+bool read_index(std::vector<IndexEntry>& entries)
+{
+    std::vector<byte> indexData;
+    int ret = read_file(indexPath, indexData);
+    if(!ret)
+    {
+        std::cerr << "Failed to read index file.";
+        return false;
+    }
+
+    auto hashItr = indexData.end() - 20 + 1;
+    std::vector<byte> indexDigest(hashItr, indexData.end());
+    std::vector<byte> computedDigest;
+    computeSha1Digest({indexData.begin(), hashItr}, computedDigest);
+    if(indexDigest != computedDigest)
+    {
+        std::cerr << "invalid index checksum\n";
+        return false;
+    }
+
+    std::string signature(reinterpret_cast<char*>(indexData.data()), 4);
+    if(signature != indexSignature)
+    {
+        std::cerr << "invalid index signature\n";
+        return false;
+    }
+
+    uint32_t version = read_big_endian32(indexData.data() + 4);
+    uint32_t num_entries = read_big_endian32(indexData.data() + 8);
+
+    if(version != 2)
+    {
+        std::cerr << "unknown index version";
+        return false;
+    }
+
+    return true;
 }
