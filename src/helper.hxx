@@ -7,8 +7,13 @@
 
 using byte = unsigned char;
 
-constexpr const char* indexPath = ".git/index";
-constexpr const char* indexSignature = "DIRC";
+enum ObjectType {
+
+    COMMIT      = 1,
+    TREE        = 2,
+    BLOB        = 3,
+    REF_DELTA   = 7
+};
 
 struct TreeEntry {
     std::string mode;
@@ -16,20 +21,16 @@ struct TreeEntry {
     std::string hash;
 };
 
-struct IndexEntry {
-    uint32_t ctime_s;
-    uint32_t ctime_n;
-    uint32_t mtime_s;
-    uint32_t mtime_n;
-    uint32_t dev;
-    uint32_t ino;
-    uint32_t mode;
-    uint32_t uid;
-    uint32_t gid;
-    uint32_t size;
-    byte sha1[20];
-    uint32_t flags;
-    std::string path;
+struct ObjectHeader
+{
+    ObjectType type;
+    std::vector<byte> data;
+};
+
+struct Object
+{
+    ObjectHeader header;
+    std::vector<byte> data;
 };
 
 uint32_t read_big_endian32(const byte* data);
@@ -39,10 +40,27 @@ bool write_object(const std::vector<byte>& objectData, std::string& hash);
 
 int read_file(const std::string& path, std::vector<byte>& data);
 int compressZlib(const std::vector<byte>& source, std::vector<byte> &destination);
-int decodeZlib(const std::vector<byte>& compressed, std::vector<byte>& decompressed);
+
+int decompressZlib(const std::vector<byte>& compressed, std::vector<byte>& decompressed);
+int decompressZlib(const byte* compressed, const size_t dataLen, std::vector<byte>& decompressed,
+                size_t decompressedSize = 0, size_t* bytesUsed = nullptr);
+
 int decompressObject(const std::string& path, std::vector<byte>& decompressedData);
+
 
 void computeSha1Digest(const std::vector<byte>& rdata, std::vector<byte>& digest);
 
 int64_t get_current_timestamp();
 std::string get_timezone_offset();
+
+bool get_packfile(const std::string &url, std::vector<byte> &packfile, std::string& headCommit);
+
+bool parsePackfileObjects(const byte* objectsData, const size_t dataLen, std::vector<Object>& looseObjects, std::vector<Object>& deltaObjects);
+
+bool createLooseObjects(const std::vector<Object>& objects);
+bool createDeltaObjects(const std::vector<Object>& objects);
+
+bool readTree(const std::string& hash, std::vector<TreeEntry>& entries);
+bool readObject(const std::string& hash, std::vector<byte>& content, bool includeHeader = false);
+
+bool checkoutCommit(const std::string& commitHash);

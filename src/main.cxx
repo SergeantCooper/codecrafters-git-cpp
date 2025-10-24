@@ -93,6 +93,11 @@ int main(int argc, char *argv[])
 
         std::cout << hash << std::endl;
     }
+    else if(command == "clone")
+    {
+        bool success = clone_url(argv[2], argv[argc-1]);
+        if(!success) return EXIT_FAILURE;
+    }
     else {
         std::cerr << "Unknown command " << command << '\n';
         return EXIT_FAILURE;

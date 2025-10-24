@@ -35,26 +35,7 @@ bool git_init()
 
 bool cat_file(const std::string& hash, std::vector<byte>& content)
 {
-    std::string objectPath = ".git/objects/" + hash.substr(0, 2) + "/" + hash.substr(2);
-
-    std::vector<byte> decompressedData;
-
-    int ret = decompressObject(objectPath, decompressedData);
-    if(!ret)
-    {
-        std::cerr << "Failed to decompress object.\n";
-        return false;
-    }
-
-    size_t i = 0;
-    while (i < decompressedData.size() && decompressedData[i] != '\0') {
-        i++;
-    }
-    i++;
-
-    content = std::move(std::vector<byte>(decompressedData.begin() + i, decompressedData.end()));
-
-    return true;
+    return readObject(hash, content);
 }
 
 bool hash_object(const std::string& path, std::string& hash)
@@ -85,53 +66,7 @@ bool hash_object(const std::string& path, std::string& hash)
 
 bool ls_tree(const std::string& hash, std::vector<TreeEntry>& entries)
 {
-    std::string treePath(".git/objects/" + hash.substr(0, 2) + "/" + hash.substr(2));
-
-    std::vector<byte> decompressedData;
-
-    int ret = decompressObject(treePath, decompressedData);
-    if(!ret)
-    {
-        std::cerr << "Failed to decompress object.\n";
-        return false;
-    }
-
-    size_t i = 0;
-    // Skip header
-    while (i < decompressedData.size() && decompressedData[i] != '\0') i++;
-    i++;
-
-    while (i < decompressedData.size()) {
-
-        // Mode
-        std::string mode;
-        while (i < decompressedData.size() && decompressedData[i] != ' ') 
-            mode += decompressedData[i++];
-        i++; // Skip space
-        
-        // Name
-        std::string filename;
-        while (i < decompressedData.size() && decompressedData[i] != '\0') 
-            filename += decompressedData[i++];
-        i++; // Skip null
-        
-        // Hash (20 bytes -> 40 hex chars)
-        std::string hash;
-        std::ostringstream oss;
-        for (int j = 0; j < 20 && i < decompressedData.size(); j++, i++)
-        {
-            oss << std::hex << std::setw(2) << std::setfill('0') << (int)(byte)decompressedData[i];
-        }
-        hash = oss.str();
-
-        TreeEntry entry;
-        entry.mode = std::move(mode);
-        entry.name = std::move(filename);
-        entry.hash = std::move(hash);
-        entries.push_back(entry);
-    }
-
-    return true;
+    return readTree(hash, entries);
 }
 
 bool hashTree(const std::string& path, std::string& hash)
@@ -276,6 +211,56 @@ bool commit_tree(const std::string &treeHash, const std::string &parentHash, con
     commitData.insert(commitData.end(), commit_content.begin(), commit_content.end());
     if(!write_object(commitData, hash))
         return false;
+
+    return true;
+}
+
+bool clone_url(const std::string &url, const std::string& dirName)
+{
+
+    std::error_code ec;
+    std::filesystem::create_directory(dirName);
+    if (ec && ec.value() != EEXIST)
+    {
+        std::cerr << "Failed to create hash directory.\n";
+        return false;
+    }
+    std::filesystem::current_path(dirName);
+
+    if(!git_init())
+    {
+        std::cerr << "failed to initialize dir" << std::endl;
+        return false;
+    }
+
+    std::vector<byte> packfiledata;
+    std::string headCommitHash;
+    if(!get_packfile(url, packfiledata, headCommitHash))
+    {
+        std::cerr << "failed to fetch packfile" << std::endl;
+        return false;
+    }
+
+    if(std::string(reinterpret_cast<char*>(packfiledata.data()), 4) != "PACK")\
+    {
+        std::cerr << "packfile corrupt" << std::endl;
+        return false;
+    }
+
+    // uint32_t version = read_big_endian32(packfiledata.data() + 4);
+    // uint32_t numObjects = read_big_endian32(packfiledata.data() + 8);
+    std::vector<Object> looseObjects, deltaObjects;
+
+    if(!parsePackfileObjects(packfiledata.data() + 12, packfiledata.size() - 32, looseObjects, deltaObjects))
+    {
+        std::cerr << "packfile parse failed" << std::endl;
+        return false;
+    }
+
+    createLooseObjects(looseObjects);
+    createDeltaObjects(deltaObjects);
+
+    checkoutCommit(headCommitHash);
 
     return true;
 }
